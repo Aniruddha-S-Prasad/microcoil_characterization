@@ -1,10 +1,16 @@
 import re
+import sys
 import pyvisa
 import time
 import numpy as np
 import matplotlib.pyplot as plt
 
-osc_addr = "USB0::2391::6056::MY52442084::0::INSTR"
+if sys.platform.startswith("linux"):
+    osc_addr = "USB0::2391::6056::MY52442084::0::INSTR"
+elif sys.platform.startswith("win"):
+    osc_addr = "USB0::0x0957::0x17A8::MY52442084::INSTR"
+else: 
+    raise Exception("Unsupported operating system!")
 
 def write_list(visa_res: pyvisa.Resource, messages: list[str]) -> list[int]:
     list_bytes_written = list()

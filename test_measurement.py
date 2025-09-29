@@ -3,7 +3,7 @@ import sys
 import time
 from datetime import datetime
 
-time_str = datetime.now().strftime(r"%Y-%m-%d_%H:%M:%S")
+time_str = datetime.now().strftime(r"%Y-%m-%d_%H%M%S")
 
 logging.basicConfig(
     filename=f"logs/{time_str}.log",
@@ -27,13 +27,24 @@ visa_timeout = 60000
 # Setup the esp serial communication
 
 import serial
-from serial.tools import list_ports_linux
+if sys.platform.startswith("linux"):
+    from serial.tools import list_ports_linux as ls_ports
+    is_windows = False
+elif sys.platform.startswith("win"):
+    from serial.tools import list_ports_windows as ls_ports
+    is_windows = True
+else: 
+    raise Exception("Unsupported operating system!")
 
-ser_ports = list_ports_linux.comports()
+if is_windows:
+    # If running on windows, please check this value before running!!
+    esp_port = "COM4"
+else:
+    ser_ports = ls_ports.comports()
 
-for port in ser_ports:
-    if port.description == "NanoESP32 - TinyUSB CDC":
-        esp_port = port.device
+    for port in ser_ports:
+        if port.description == "NanoESP32 - TinyUSB CDC":
+            esp_port = port.device
 
 esp = serial.Serial(esp_port, baudrate=115200)
 
@@ -64,7 +75,7 @@ smu.ch1.source.function_mode = SourceMode.VOLTAGE
 
 import pyvisa
 from oscilloscope import setup_scope, write_list, transfer_waveform
-res_mgr = pyvisa.ResourceManager("@py")
+res_mgr = pyvisa.ResourceManager()
 
 osc = setup_scope(res_mgr, timeout=visa_timeout)
 
@@ -96,7 +107,7 @@ osc.write(":acquire:type normal")
 try:
     applied_voltages = []
     measured_current_amplitudes = []
-    for voltage in np.arange(5.0, 9.8, 0.1):
+    for voltage in np.arange(8, 9.8, 0.1):
         smu.ch1.source.voltage.level = voltage
         smu.ch1.sense.current.protection = 1.0
         smu.ch1.output.on()
@@ -111,7 +122,7 @@ try:
         osc.write(":single")
         while osc.query(":rstate?") != "SING":
             time.sleep(0.1)
-        time.sleep(0.25)
+        time.sleep(0.5)
         # direction of pulse "f"orward or "r"everse
         direction = "f"
         # number of pulses to send
@@ -136,7 +147,7 @@ try:
         current_pulse = pulse/3.0
         estimated_amp = find_pulse_amplitude(current_pulse)
 
-        np.savetxt(f"{measurement_folder}/{voltage: .2f}.csv", np.c_[data, current_pulse], "%.4e", delimiter=",", header="t(s), Ch1(V), t(s), Ch2(V), I(A)")
+        # np.savetxt(f"{measurement_folder}/{voltage: .2f}.csv", np.c_[data, current_pulse], "%.4e", delimiter=",", header="t(s), Ch1(V), t(s), Ch2(V), I(A)")
 
         plt.subplots(nrows=1, ncols=2, figsize=(8, 4), layout="constrained")
         plt.suptitle(f"SMU voltage: {voltage: .2f}")
@@ -156,7 +167,7 @@ try:
         plt.xlim((-100e-9, 200e-9))
         plt.grid(True)
         plt.legend()
-        plt.savefig(f"{measurement_folder}/{voltage: .2f}.png")
+        # plt.savefig(f"{measurement_folder}/{voltage: .2f}.png")
         plt.close()
 
         applied_voltages.append(voltage)
@@ -165,12 +176,12 @@ try:
 except Exception as e:
     print(e)
 finally:
-    if len(applied_voltages) > 0:
-        np.savetxt(
-            f"{measurement_folder}/distilled_data.csv",
-            np.c_[np.array(applied_voltages), np.array(measured_current_amplitudes)],
-            "%.4e", delimiter=",", header="SMU voltage (V), Measured pulse current (A)"
-        )
+    # if len(applied_voltages) > 0:
+        # np.savetxt(
+        #     f"{measurement_folder}/distilled_data.csv",
+        #     np.c_[np.array(applied_voltages), np.array(measured_current_amplitudes)],
+        #     "%.4e", delimiter=",", header="SMU voltage (V), Measured pulse current (A)"
+        # )
     
 # ----------------------------------------------------------------------------------------------------------- #
     # VISA and serial cleanup
