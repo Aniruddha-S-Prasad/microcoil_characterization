@@ -21,7 +21,7 @@ log.setLevel(logging.CRITICAL)
 # ----------------------------------------------------------------------------------------------------------- #
 # Top level configureations
 
-visa_timeout = 60000
+visa_timeout = 5*60000
 
 # ----------------------------------------------------------------------------------------------------------- #
 # Setup the esp serial communication
@@ -39,7 +39,7 @@ esp = serial.Serial(esp_port, baudrate=115200)
 
 command = b"n\n"
 esp.write(command)
-received_message = str(esp.read_until(b"\nShould I send a pulse? [f <num> / r <num> / n] "), "ascii")
+received_message = str(esp.read_until(b"Should I send a pulse? [f|r <num_pulses> <gap_us> <width_ns> / n] "), "ascii")
 if "No op" in received_message:
     log.debug("Serial communication with ESP32 established.")
     
@@ -88,7 +88,7 @@ for channel in ["channel1", "channel2"]:
         f":{channel}:disp on",
         f":{channel}:probe 10",
         f":{channel}:scale 1.0",
-        f":{channel}:offset 5"
+        f":{channel}:offset 7"
     ])
 
 osc.write(":acquire:type normal")
@@ -96,9 +96,9 @@ osc.write(":acquire:type normal")
 try:
     applied_voltages = []
     measured_current_amplitudes = []
-    for voltage in np.arange(5.0, 9.8, 0.1):
+    for voltage in np.arange(9, 9.2, 0.5):
         smu.ch1.source.voltage.level = voltage
-        smu.ch1.sense.current.protection = 1.0
+        smu.ch1.sense.current.protection = 1.25
         smu.ch1.output.on()
 
         write_list(osc, [
@@ -118,25 +118,44 @@ try:
         num_pulses = 1
         # gap between pulses in microseconds
         gap = 2
+        # pulse width in nanoseconds
+        width = 37
 
-        command = f"{direction} {num_pulses} {gap}\n"
+        command = f"{direction} {num_pulses} {gap} {width}\n"
         command = bytearray(command, encoding="ascii")
 
         esp.write(command)
 
-        received_message = str(esp.read_until(b"\nShould I send a pulse? [f <num> / r <num> / n] "), "ascii")
+        received_message = str(esp.read_until(b"Should I send a pulse? [f|r <num_pulses> <gap_us> <width_ns> / n] "), "ascii")
 
         print(received_message)
 
+        wait_time = 0
         while osc.query(":rstate?") != "STOP":
             time.sleep(0.1)
+            wait_time += 0.1
+            if wait_time > 2:
+                esp.write(command)
+
+                received_message = str(esp.read_until(b"Should I send a pulse? [f|r <num_pulses> <gap_us> <width_ns> / n] "), "ascii")
+
+                print(received_message)
+                break
+        
+        if wait_time > 2 and osc.query(":rstate?") != "STOP":
+            continue
+        
+        write_list(osc, [
+            ":measure:nwidth channel1",
+            ":measure:falltime channel1"
+        ])
         
         data = transfer_waveform(osc)
         pulse = data[:, 3] - data[:, 1]
         current_pulse = pulse/3.0
         estimated_amp = find_pulse_amplitude(current_pulse)
 
-        np.savetxt(f"{measurement_folder}/{voltage: .2f}.csv", np.c_[data, current_pulse], "%.4e", delimiter=",", header="t(s), Ch1(V), t(s), Ch2(V), I(A)")
+        # np.savetxt(f"{measurement_folder}/{voltage: .2f}.csv", np.c_[data, current_pulse], "%.4e", delimiter=",", header="t(s), Ch1(V), t(s), Ch2(V), I(A)")
 
         plt.subplots(nrows=1, ncols=2, figsize=(8, 4), layout="constrained")
         plt.suptitle(f"SMU voltage: {voltage: .2f}")
@@ -156,21 +175,23 @@ try:
         plt.xlim((-100e-9, 200e-9))
         plt.grid(True)
         plt.legend()
-        plt.savefig(f"{measurement_folder}/{voltage: .2f}.png")
+        # plt.savefig(f"{measurement_folder}/{voltage: .2f}.png")
         plt.close()
 
         applied_voltages.append(voltage)
         measured_current_amplitudes.append(estimated_amp)
+        if input() == "\n":
+            continue
         # plt.show()
 except Exception as e:
     print(e)
 finally:
-    if len(applied_voltages) > 0:
-        np.savetxt(
-            f"{measurement_folder}/distilled_data.csv",
-            np.c_[np.array(applied_voltages), np.array(measured_current_amplitudes)],
-            "%.4e", delimiter=",", header="SMU voltage (V), Measured pulse current (A)"
-        )
+    # if len(applied_voltages) > 0:
+    #     np.savetxt(
+    #         f"{measurement_folder}/distilled_data.csv",
+    #         np.c_[np.array(applied_voltages), np.array(measured_current_amplitudes)],
+    #         "%.4e", delimiter=",", header="SMU voltage (V), Measured pulse current (A)"
+    #     )
     
 # ----------------------------------------------------------------------------------------------------------- #
     # VISA and serial cleanup

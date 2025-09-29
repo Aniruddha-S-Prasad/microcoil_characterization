@@ -2,3 +2,4 @@
 logs/
 measurements/
 __pycache__/
+scratch.py
